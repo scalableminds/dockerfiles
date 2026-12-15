@@ -28,6 +28,7 @@ jobs:
           - om-bistro
           - metrics-pusher
           - promtail
+          - alloy
     runs-on: ubicloud-standard-4
 
     steps:

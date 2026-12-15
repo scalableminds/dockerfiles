@@ -1,0 +1,42 @@
+// Converted from promtail/config.yml (equivalent of `alloy convert --source-format=promtail`).
+// Environment variables are read with sys.env() instead of promtail's ${VAR} expansion.
+
+discovery.docker "docker" {
+	host = sys.env("DOCKER_HOST")
+}
+
+discovery.relabel "docker" {
+	targets = discovery.docker.docker.targets
+
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_gather_logs"]
+		regex         = "true"
+		action        = "keep"
+	}
+}
+
+loki.source.docker "docker" {
+	host       = sys.env("DOCKER_HOST")
+	targets    = discovery.relabel.docker.output
+	forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+	endpoint {
+		url = sys.env("LOKI_PUSH_URL")
+
+		basic_auth {
+			username = sys.env("AUTH_USER")
+			password = sys.env("AUTH_PASSWORD")
+		}
+	}
+	external_labels = {
+		instance = sys.env("INSTANCE_NAME"),
+	}
+}
