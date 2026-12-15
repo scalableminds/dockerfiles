@@ -6,10 +6,8 @@
   "author": "Norman Rzepka <norman.rzepka@scalableminds.com>",
   "license": "MIT",
   "dependencies": {
-    "bcryptjs": "^2.4.3",
-    "express": "^4.22.3",
-    "morgan": "^1.12.1",
-    "node-fetch": "^2.7.0"
+    "bcryptjs": "^3.0.3",
+    "morgan": "^1.12.1"
   },
   "devDependencies": {
     "prettier": "^2.3.1"

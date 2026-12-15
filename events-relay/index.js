@@ -1,6 +1,5 @@
-const express = require("express");
+const http = require("http");
 const morgan = require("morgan");
-const fetch = require("node-fetch");
 const fs = require("fs");
 const { createGzip } = require("zlib");
 const path = require("path");
@@ -123,9 +122,60 @@ async function isApiKeyValid(key, apiKey) {
   return valid;
 }
 
-const app = express();
-app.use(express.json());
-app.use(morgan("combined"));
+const logRequest = morgan("combined");
+const MAX_BODY_BYTES = 100 * 1024;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// Parses a JSON object body. Like express.json(), other content types
+// yield an empty body.
+async function readJsonBody(req) {
+  const contentType = (req.headers["content-type"] || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  if (contentType !== "application/json") {
+    req.resume();
+    return {};
+  }
+  const encoding = (
+    req.headers["content-encoding"] || "identity"
+  ).toLowerCase();
+  if (encoding !== "identity") {
+    req.resume();
+    throw new HttpError(415, `Unsupported content encoding "${encoding}".`);
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) {
+      req.resume();
+      throw new HttpError(413, "Request body too large.");
+    }
+    chunks.push(chunk);
+  }
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new HttpError(400, "Invalid JSON.");
+  }
+  if (body == null || typeof body !== "object") {
+    throw new HttpError(400, "Expected a JSON object.");
+  }
+  return body;
+}
+
+function sendStatus(res, status, message) {
+  res.statusCode = status;
+  res.end(message);
+}
 
 function createLogFileStream() {
   const date = new Date();
@@ -190,30 +240,29 @@ function getWebknossosUri(event) {
   return undefined;
 }
 
-app.get("/health", (req, res) => {
-  res.end("Ok");
-});
-app.post("/events", async (req, res) => {
+async function handleEvents(req, res) {
   try {
-    const reqPayload = req.body;
+    const reqPayload = await readJsonBody(req);
     if (
       reqPayload == null ||
       !Array.isArray(reqPayload.events) ||
       reqPayload.events.length === 0
     ) {
-      res.status(400).end("Expected a non-empty `events` array.");
+      sendStatus(res, 400, "Expected a non-empty `events` array.");
       return;
     }
     const webknossosUris = reqPayload.events.map(getWebknossosUri);
     const webknossosUri = webknossosUris[0];
     if (typeof webknossosUri !== "string" || webknossosUri === "") {
-      res.status(400).end("All events need a `webknossos_uri` property.");
+      sendStatus(res, 400, "All events need a `webknossos_uri` property.");
       return;
     }
     if (webknossosUris.some((uri) => uri !== webknossosUri)) {
-      res
-        .status(400)
-        .end("All events need to have the same `webknossos_uri` property.");
+      sendStatus(
+        res,
+        400,
+        "All events need to have the same `webknossos_uri` property."
+      );
       return;
     }
     const wellKnownKey = wellKnownUriKey(webknossosUri);
@@ -221,11 +270,11 @@ app.post("/events", async (req, res) => {
       wellKnownUris.has(wellKnownKey) &&
       !(await isApiKeyValid(wellKnownKey, reqPayload.api_key))
     ) {
-      res
-        .status(401)
-        .end(
-          `Incorrent \`api_key\` for \`webknossos_uri\` = "${webknossosUri}".`
-        );
+      sendStatus(
+        res,
+        401,
+        `Incorrent \`api_key\` for \`webknossos_uri\` = "${webknossosUri}".`
+      );
       return;
     }
 
@@ -244,15 +293,33 @@ app.post("/events", async (req, res) => {
       }),
     });
     if (!relayRes.ok) {
-      res.status(relayRes.status).end(await relayRes.text());
+      sendStatus(res, relayRes.status, await relayRes.text());
       return;
     }
     res.end();
   } catch (err) {
+    if (err instanceof HttpError) {
+      sendStatus(res, err.status, err.message);
+      return;
+    }
     console.error(err);
-    res.status(500).end();
+    sendStatus(res, 500);
   }
+}
+
+const server = http.createServer((req, res) => {
+  logRequest(req, res, () => {
+    const pathname = req.url.split("?")[0];
+    if (req.method === "GET" && pathname === "/health") {
+      res.end("Ok");
+    } else if (req.method === "POST" && pathname === "/events") {
+      handleEvents(req, res);
+    } else {
+      req.resume();
+      sendStatus(res, 404, "Not found.");
+    }
+  });
 });
 
-app.listen(PORT, "0.0.0.0");
+server.listen(PORT, "0.0.0.0");
 console.log("Listening on port", PORT);
