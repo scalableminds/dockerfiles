@@ -150,19 +150,27 @@ async function readJsonBody(req) {
     req.resume();
     throw new HttpError(415, `Unsupported content encoding "${encoding}".`);
   }
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > MAX_BODY_BYTES) {
-      req.resume();
-      throw new HttpError(413, "Request body too large.");
-    }
-    chunks.push(chunk);
-  }
+  // Keeps draining oversized bodies instead of destroying the socket,
+  // so the client still receives the 413.
+  const raw = await new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      if (size > MAX_BODY_BYTES) return;
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        chunks.length = 0;
+        reject(new HttpError(413, "Request body too large."));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
   let body;
   try {
-    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    body = JSON.parse(raw.toString("utf8"));
   } catch {
     throw new HttpError(400, "Invalid JSON.");
   }
