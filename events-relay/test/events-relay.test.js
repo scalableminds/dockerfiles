@@ -79,11 +79,18 @@ function event(uri, extra = {}) {
   };
 }
 
-function postEvents(body, headers = { "content-type": "application/json" }) {
-  return fetch(`${BASE}/events`, {
+function postEvents(
+  body,
+  headers = { "content-type": "application/json" },
+  urlPath = "/events"
+) {
+  return fetch(`${BASE}${urlPath}`, {
     method: "POST",
     headers,
-    body: typeof body === "string" ? body : JSON.stringify(body),
+    body:
+      typeof body === "string" || Buffer.isBuffer(body)
+        ? body
+        : JSON.stringify(body),
   });
 }
 
@@ -121,6 +128,17 @@ test("GET /health", async () => {
   const res = await fetch(`${BASE}/health`);
   assert.equal(res.status, 200);
   assert.equal(await res.text(), "Ok");
+});
+
+test("HEAD /health and trailing slashes work like in Express", async () => {
+  assert.equal((await fetch(`${BASE}/health`, { method: "HEAD" })).status, 200);
+  assert.equal((await fetch(`${BASE}/health/`)).status, 200);
+  const res = await postEvents(
+    { api_key: "any", events: [event("https://other.example.org")] },
+    { "content-type": "application/json" },
+    "/events/"
+  );
+  assert.equal(res.status, 200);
 });
 
 test("unknown routes return 404", async () => {
@@ -194,6 +212,12 @@ for (const [host, key] of [
 
     const wrong = await postEvents({ api_key: "wrong", events: [event(uri)] });
     assert.equal(wrong.status, 401);
+    // A scheme-less "host:port" must not bypass the check.
+    const hostPort = await postEvents({
+      api_key: "wrong",
+      events: [event(`${host}:443`)],
+    });
+    assert.equal(hostPort.status, 401);
     const missing = await postEvents({ events: [event(uri)] });
     assert.equal(missing.status, 401);
     assert.equal(amplitudeRequests.length, 3);
@@ -245,6 +269,7 @@ test("rejects bodies over 100 KB with 413", async () => {
     ],
   });
   assert.equal(res.status, 413);
+  assert.equal(res.headers.get("connection"), "close");
 });
 
 test("rejects compressed bodies with 415", async () => {

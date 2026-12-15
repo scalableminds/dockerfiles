@@ -13,10 +13,20 @@ docker run --rm \
 # Docker's kill timeout.
 container=$(docker run -d scalableminds/events-relay)
 trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+ready=0
 for _ in $(seq 50); do
-  docker logs "$container" 2>&1 | grep -q "Listening on port" && break
+  logs=$(docker logs "$container" 2>&1)
+  if grep -q "Listening on port" <<<"$logs"; then
+    ready=1
+    break
+  fi
   sleep 0.2
 done
+if [ "$ready" -ne 1 ]; then
+  docker logs "$container"
+  echo "Container did not start listening"
+  exit 1
+fi
 start=$(date +%s)
 docker stop -t 10 "$container" >/dev/null
 elapsed=$(($(date +%s) - start))

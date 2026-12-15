@@ -100,7 +100,9 @@ console.log(`Loaded ${wellKnownUris.size} well-known URIs.`);
 function wellKnownUriKey(uri) {
   for (const candidate of [uri, `http://${uri}`]) {
     try {
-      return normalizeHostname(new URL(candidate).hostname);
+      // "host:443" parses as scheme "host:" with an empty hostname.
+      const { hostname } = new URL(candidate);
+      if (hostname) return normalizeHostname(hostname);
     } catch {}
   }
   return normalizeHostname(uri);
@@ -182,6 +184,9 @@ async function readJsonBody(req) {
 
 function sendStatus(res, status, message) {
   res.statusCode = status;
+  // Answering before the body is read: close the connection rather than
+  // keep draining an unread (possibly huge) body to reuse it.
+  if (!res.req.complete) res.setHeader("Connection", "close");
   res.end(message);
 }
 
@@ -209,7 +214,7 @@ function createLogFileStream() {
       gzipStream.flush();
     },
     end(callback) {
-      fileStream.once("close", callback);
+      if (callback) fileStream.once("close", callback);
       gzipStream.end();
     },
   };
@@ -226,16 +231,17 @@ setInterval(function () {
   logFileStream.flush();
 }, 1000);
 
-process.on("SIGINT", () => {
-  logFileStream.end(() => {
-    process.exit(128 + 2);
+// Finish in-flight requests, then flush the event log.
+for (const [signal, number] of [
+  ["SIGINT", 2],
+  ["SIGTERM", 15],
+]) {
+  process.on(signal, () => {
+    server.close(() => {
+      logFileStream.end(() => process.exit(128 + number));
+    });
   });
-});
-process.on("SIGTERM", () => {
-  logFileStream.end(() => {
-    process.exit(128 + 15);
-  });
-});
+}
 
 function getWebknossosUri(event) {
   if (event == null || typeof event !== "object") return undefined;
@@ -304,6 +310,8 @@ async function handleEvents(req, res) {
       sendStatus(res, relayRes.status, await relayRes.text());
       return;
     }
+    // Release the connection back to fetch's keep-alive pool.
+    await relayRes.body?.cancel();
     res.end();
   } catch (err) {
     if (err instanceof HttpError) {
@@ -317,10 +325,12 @@ async function handleEvents(req, res) {
 
 const server = http.createServer((req, res) => {
   logRequest(req, res, () => {
-    const pathname = req.url.split("?")[0];
-    if (req.method === "GET" && pathname === "/health") {
+    // Like Express: optional trailing slash, HEAD answered by GET routes.
+    const pathname = req.url.split("?")[0].replace(/(.)\/$/, "$1");
+    const method = req.method === "HEAD" ? "GET" : req.method;
+    if (method === "GET" && pathname === "/health") {
       res.end("Ok");
-    } else if (req.method === "POST" && pathname === "/events") {
+    } else if (method === "POST" && pathname === "/events") {
       handleEvents(req, res);
     } else {
       req.resume();
@@ -329,5 +339,6 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, "0.0.0.0");
-console.log("Listening on port", PORT);
+server.listen(PORT, "0.0.0.0", () => {
+  console.log("Listening on port", PORT);
+});
