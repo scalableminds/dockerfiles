@@ -6,4 +6,4 @@ WORKDIR /app
 
 RUN yarn install --production --frozen-lockfile
 
-CMD ["yarn", "start"]
+CMD ["node", "index.js"]
