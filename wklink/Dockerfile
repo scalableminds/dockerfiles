@@ -1,4 +1,4 @@
-FROM node:15-slim
+FROM node:24-slim
 
 COPY . /app
 
