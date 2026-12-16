@@ -19,7 +19,6 @@ jobs:
           - kubectl
           - nginx-proxy
           - puppeteer
-          - s3-proxy
           - sbt
           - slurm-docker-cluster
           - slurm-exporter
