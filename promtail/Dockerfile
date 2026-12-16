@@ -1,4 +1,4 @@
-FROM grafana/promtail:3.0.0
+FROM grafana/promtail:3.6.11
 
 COPY ./config.yml /etc/promtail/config.yaml
 

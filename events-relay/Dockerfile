@@ -1,4 +1,4 @@
-FROM node:20-slim
+FROM node:24-slim
 
 COPY . /app
 
@@ -8,4 +8,4 @@ RUN mkdir -p logs
 
 RUN yarn install --production --frozen-lockfile
 
-CMD ["yarn", "start"]
+CMD ["node", "index.js"]

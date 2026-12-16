@@ -1,3 +1,5 @@
 node_modules
 well-known-uris.htpasswd
 logs
+test
+test.sh
